@@ -1,0 +1,438 @@
+CmdStan path set to: /tmp/claude-0/s/817440994023/scratchpad/mm/renv/bin/cmdstan
+
+> required_pkgs <- c("tidyverse", "brms", "posterior", 
++     "bayesplot", "tidybayes", "loo")
+
+> missing_pkgs <- required_pkgs[!vapply(required_pkgs, 
++     requireNamespace, logical(1), quietly = TRUE)]
+
+> if (length(missing_pkgs) > 0) {
++     stop("Please install the following required packages first: ", 
++         paste(missing_pkgs, collapse = ", "))
++ }
+
+> library(tidyverse)
+-- Attaching core tidyverse packages ------------------------ tidyverse 2.0.0 --
+v dplyr     1.2.1     v readr     2.2.0
+v forcats   1.0.1     v stringr   1.6.0
+v ggplot2   4.0.5     v tibble    3.3.1
+v lubridate 1.9.5     v tidyr     1.3.2
+v purrr     1.2.2     
+-- Conflicts ------------------------------------------ tidyverse_conflicts() --
+x dplyr::filter() masks stats::filter()
+x dplyr::lag()    masks stats::lag()
+i Use the conflicted package (<http://conflicted.r-lib.org/>) to force all conflicts to become errors
+
+> library(brms)
+Loading required package: Rcpp
+Loading 'brms' package (version 2.24.1). Useful instructions
+can be found by typing help('brms'). A more detailed introduction
+to the package is available through vignette('brms_overview').
+
+Attaching package: 'brms'
+
+The following object is masked from 'package:stats':
+
+    ar
+
+
+> library(posterior)
+This is posterior version 1.8.1
+
+Attaching package: 'posterior'
+
+The following objects are masked from 'package:stats':
+
+    mad, sd, var
+
+The following objects are masked from 'package:base':
+
+    %in%, match
+
+
+> library(bayesplot)
+This is bayesplot version 1.15.0
+- Online documentation and vignettes at mc-stan.org/bayesplot
+- bayesplot theme set to bayesplot::theme_default()
+   * Does _not_ affect other ggplot2 plots
+   * See ?bayesplot_theme_set for details on theme setting
+
+Attaching package: 'bayesplot'
+
+The following object is masked from 'package:posterior':
+
+    rhat
+
+The following object is masked from 'package:brms':
+
+    rhat
+
+
+> library(tidybayes)
+
+Attaching package: 'tidybayes'
+
+The following objects are masked from 'package:brms':
+
+    dstudent_t, pstudent_t, qstudent_t, rstudent_t
+
+
+> library(loo)
+This is loo version 2.10.1
+- Online documentation and vignettes at mc-stan.org/loo
+- As of v2.0.0 loo defaults to 1 core but we recommend using as many as possible. Use the 'cores' argument or set options(mc.cores = NUM_CORES) for an entire session. 
+
+Attaching package: 'loo'
+
+The following object is masked from 'package:posterior':
+
+    gpdfit
+
+
+> set.seed(2026)
+
+> df_raw <- read_csv("health.csv", na = c("", "NA"), 
++     show_col_types = FALSE)
+
+> dat <- df_raw %>% filter(!is.na(HL_SHP_HOS_2025), 
++     !is.na(GC_UCA_KM2_2025), !is.na(GC_DEV_WIG_2025), !is.na(GC_DEV_USR_2025), 
++     GC_UCA_KM2_2025 > 0) %>% mutate(log_area = log(GC_UCA_KM2_2025), 
++     log_area_z = as.numeric(scale(log_area)), income_grp = factor(GC_DEV_WIG_2025, 
++         levels = c("High income", "Upper Middle", "Lower Middle", 
++             "Low income")), region_grp = factor(GC_DEV_USR_2025), 
++     country_grp = factor(GC_CNT_GAD_2025), y_prop_raw = HL_SHP_HOS_2025/100)
+
+> n_valid <- nrow(dat)
+
+> dat <- dat %>% mutate(y_prop = (y_prop_raw * (n_valid - 
++     1) + 0.5)/n_valid) %>% select(ID_UC_G0, city = GC_UCN_MAI_2025, 
++     country = country_grp, area_km2 = GC_UCA_KM2_2025, log_area_z, 
++     income_grp, region_grp, y_hos = HL_SHP_HOS_2025, y_prop)
+
+> cat("Valid rows:", nrow(dat), "| Number of regions:", 
++     n_distinct(dat$region_grp), "\n")
+Valid rows: 6427 | Number of regions: 9 
+
+> priors_hier_beta <- c(prior(normal(-0.5, 1.5), class = "Intercept"), 
++     prior(normal(0, 1), class = "b"), prior(exponential(1), class = "sd"), 
++     prior(lkj(2), class = "cor"), prior(gamma(2, 0.1), class = "phi"))
+
+> fit_prior_only <- brm(formula = bf(y_prop ~ log_area_z + 
++     income_grp + (1 + log_area_z | region_grp)), data = dat, 
++     family = Beta(), prior = priors_hier_beta, sample_prior = "only", 
++     backend = "cmdstanr", chains = 4, iter = 1500, warmup = 500, 
++     seed = 2026, refresh = 0)
+Start sampling
+Running MCMC with 4 sequential chains...
+
+Chain 1 finished in 0.1 seconds.
+Chain 2 finished in 0.1 seconds.
+Chain 3 finished in 0.1 seconds.
+Chain 4 finished in 0.1 seconds.
+
+All 4 chains finished successfully.
+Mean chain execution time: 0.1 seconds.
+Total execution time: 0.6 seconds.
+
+Loading required namespace: rstan
+
+> prior_pred_draws <- posterior_predict(fit_prior_only, 
++     ndraws = 100)
+
+> prior_pred_df <- map_dfr(seq_len(nrow(prior_pred_draws)), 
++     function(s) {
++         tibble(draw = s, y_rep = prior_pred_draws[s, ])
++     })
+
+> p_prior <- ggplot() + geom_density(data = prior_pred_df, 
++     aes(x = y_rep, group = draw), color = "#6baed6", alpha = 0.25, 
++     linewidth = 0.4) + geom_density(data = dat, aes(x = y_prop), 
++     color = "#111111", linewidth = 1.1) + coord_cartesian(xlim = c(0, 
++     1)) + labs(title = "Prior Predictive Check: Hospital Proximity Proportion", 
++     subtitle = "Blue lines: 100 prior predictive draws; Black line: observed HL_SHP_HOS_2025 / 100", 
++     x = "Proportion Within ~1 km of Hospital (0-1 scale)", y = "Density") + 
++     theme_minimal(base_size = 11)
+
+> print(p_prior)
+
+> ggsave("fig1_prior_predictive.png", p_prior, width = 7, 
++     height = 4.5, dpi = 300)
+
+> fit_beta_slope <- brm(formula = bf(y_prop ~ log_area_z + 
++     income_grp + (1 + log_area_z | region_grp)), data = dat, 
++     family = Beta(), prior = priors_hier_beta, backend = "cmdstanr", 
++     chains = 4, iter = 2500, warmup = 1000, seed = 2026, control = list(adapt_delta = 0.95), 
++     save_pars = save_pars(all = TRUE), refresh = 0)
+Start sampling
+Running MCMC with 4 sequential chains...
+
+Chain 1 finished in 328.5 seconds.
+Chain 2 finished in 383.8 seconds.
+Chain 3 finished in 344.7 seconds.
+Chain 4 finished in 328.0 seconds.
+
+All 4 chains finished successfully.
+Mean chain execution time: 346.2 seconds.
+Total execution time: 1385.3 seconds.
+
+
+> draws_all <- as_draws_array(fit_beta_slope)
+
+> diag_table <- summarise_draws(draws_all, "median", 
++     ~quantile(.x, probs = c(0.05, 0.95)), "rhat", "ess_bulk", 
++     "ess_tail")
+
+> key_params <- c("b_Intercept", "b_log_area_z", paste0("b_income_", 
++     levels(dat$income_grp)[-1]), "phi", "sd_region_grp__Intercept", 
++     "sd_region_grp__log_area_z", "cor_region_grp__Intercept__log_area_z")
+
+> print(diag_table %>% filter(variable %in% key_params), 
++     n = 20)
+# A tibble: 6 x 7
+  variable                         median   `5%`   `95%`  rhat ess_bulk ess_tail
+  <chr>                             <dbl>  <dbl>   <dbl> <dbl>    <dbl>    <dbl>
+1 b_Intercept                     -1.07   -1.28  -0.860   1.00    2089.    2663.
+2 b_log_area_z                    -0.180  -0.327 -0.0407  1.00    2593.    2781.
+3 sd_region_grp__Intercept         0.329   0.214  0.563   1.00    2172.    2873.
+4 sd_region_grp__log_area_z        0.217   0.134  0.401   1.00    2089.    2999.
+5 cor_region_grp__Intercept__log~ -0.0455 -0.565  0.464   1.00    3007.    3193.
+6 phi                              4.56    4.44   4.68    1.00    7845.    4274.
+
+> ppc_draws <- posterior_predict(fit_beta_slope, ndraws = 100, 
++     seed = 2026)
+
+> ppc_df <- map_dfr(seq_len(nrow(ppc_draws)), function(i) {
++     tibble(draw = i, y_rep = ppc_draws[i, ])
++ })
+
+> p_ppc <- ggplot() + geom_density(data = ppc_df, aes(x = y_rep, 
++     group = draw), color = "#6baed6", alpha = 0.25, linewidth = 0.4) + 
++     geom_density(data = dat, aes(x = y_prop), color = "#111111", 
++         linewidth = 1.1) + coord_cartesian(xlim = c(0, 1)) + 
++     labs(title = "Posterior Predictive Check: Density Overlay (Beta Model)", 
++         subtitle = "Blue lines: 100 posterior predictive draws; Black line: observed proportion", 
++         x = "Proportion Within ~1 km of Hospital (0-1 scale)", 
++         y = "Density") + theme_minimal(base_size = 11)
+
+> print(p_ppc)
+
+> ggsave("fig2_posterior_predictive.png", p_ppc, width = 7, 
++     height = 4.5, dpi = 300)
+
+> results_table <- diag_table %>% filter(variable %in% 
++     key_params) %>% mutate(median_90ci = sprintf("%.2f (%.2f, %.2f)", 
++     median, `5%`, `95%`)) %>% select(variable, median_90ci, rhat, 
++     ess_bulk, ess_tail)
+
+> print(results_table, n = 20)
+# A tibble: 6 x 5
+  variable                              median_90ci       rhat ess_bulk ess_tail
+  <chr>                                 <chr>            <dbl>    <dbl>    <dbl>
+1 b_Intercept                           -1.07 (-1.28, -~  1.00    2089.    2663.
+2 b_log_area_z                          -0.18 (-0.33, -~  1.00    2593.    2781.
+3 sd_region_grp__Intercept              0.33 (0.21, 0.5~  1.00    2172.    2873.
+4 sd_region_grp__log_area_z             0.22 (0.13, 0.4~  1.00    2089.    2999.
+5 cor_region_grp__Intercept__log_area_z -0.05 (-0.56, 0~  1.00    3007.    3193.
+6 phi                                   4.56 (4.44, 4.6~  1.00    7845.    4274.
+
+> post_df <- as_draws_df(draws_all)
+
+> reg_levels <- levels(dat$region_grp)
+
+> n_reg <- length(reg_levels)
+
+> region_slopes_df <- map_dfr(seq_len(n_reg), function(g) {
++     reg_label <- reg_levels[g]
++     col_name <- paste0("r_region_grp[", reg_label, ",log_area_z]")
++     total_slp <- post_df$b_log_area_z + post_df[[col_name]]
++     q_vals <- quantile(total_slp, probs = c(0.05, 0.5, 0.95))
++     tibble(region = reg_label, q05 = q_vals[1], median = q_vals[2], 
++         q95 = q_vals[3], median_90ci = sprintf("%.2f (%.2f, %.2f)", 
++             q_vals[2], q_vals[1], q_vals[3]))
++ }) %>% arrange(median)
+
+> print(region_slopes_df, n = 15)
+# A tibble: 9 x 5
+  region                               q05    median     q95 median_90ci        
+  <chr>                              <dbl>     <dbl>   <dbl> <chr>              
+1 Oceania                          -0.668  -0.314    -0.0386 -0.31 (-0.67, -0.0~
+2 Europe                           -0.0520  0.000972  0.0530 0.00 (-0.05, 0.05) 
+3 Australia and New Zealand        NA      NA        NA      NA (NA, NA)        
+4 Central and Southern Asia        NA      NA        NA      NA (NA, NA)        
+5 Eastern and South-Eastern Asia   NA      NA        NA      NA (NA, NA)        
+6 Latin America and the Caribbean  NA      NA        NA      NA (NA, NA)        
+7 Northern Africa and Western Asia NA      NA        NA      NA (NA, NA)        
+8 Northern America                 NA      NA        NA      NA (NA, NA)        
+9 Sub-Saharan Africa               NA      NA        NA      NA (NA, NA)        
+
+> p_slopes <- ggplot(region_slopes_df, aes(x = median, 
++     y = reorder(region, median))) + geom_vline(xintercept = 0, 
++     linetype = "dashed", color = "gray50") + geom_errorbar(aes(xmin = q05, 
++     xmax = q95), orientation = "y", height = 0.22, color = "#2b5c8f", 
++     linewidth = 0.8) + geom_point(size = 2.8, color = "#1b365d") + 
++     labs(title = "Region-Specific Slope of Urban Area Size on Hospital Proximity", 
++         subtitle = "Posterior medians with 90% credible intervals on logit scale (per 1 SD log area)", 
++         x = "Slope of Standardized Log Urban Area (logit units)", 
++         y = "World Region") + theme_minimal(base_size = 11)
+
+> print(p_slopes)
+`height` was translated to `width`.
+
+> ggsave("fig3_varying_slopes.png", p_slopes, width = 7.5, 
++     height = 4.5, dpi = 300)
+`height` was translated to `width`.
+
+> loo_res <- loo(fit_beta_slope)
+
+> print(loo_res)
+
+Computed from 6000 by 6427 log-likelihood matrix.
+
+         Estimate    SE
+elpd_loo   1889.7  55.6
+p_loo        25.3   1.7
+looic     -3779.4 111.1
+------
+MCSE of elpd_loo is 0.1.
+MCSE and ESS estimates assume MCMC draws (r_eff in [0.5, 1.4]).
+
+All Pareto k estimates are good (k < 0.7).
+See help('pareto-k-diagnostic') for details.
+
+> saveRDS(list(n_obs = nrow(dat), n_regions = n_reg, 
++     results_table = results_table, region_slopes_df = region_slopes_df, 
++     loo = loo_res), file = "bda_results.rds")
+
+> cat("\n==== EXTRA CHECKS ====\n")
+
+==== EXTRA CHECKS ====
+
+> cat("Parameter names for income:\n")
+Parameter names for income:
+
+> print(grep("^b_income", variables(fit_beta_slope), 
++     value = TRUE))
+[1] "b_income_grpUpperMiddle" "b_income_grpLowerMiddle"
+[3] "b_income_grpLowincome"  
+
+> cat("\nIncome contrasts (median, 90% CrI):\n")
+
+Income contrasts (median, 90% CrI):
+
+> print(diag_table %>% filter(grepl("^b_income", variable)))
+# A tibble: 3 x 7
+  variable                median  `5%` `95%`  rhat ess_bulk ess_tail
+  <chr>                    <dbl> <dbl> <dbl> <dbl>    <dbl>    <dbl>
+1 b_income_grpUpperMiddle  0.262 0.197 0.326  1.00    5109.    4181.
+2 b_income_grpLowerMiddle  0.613 0.533 0.690  1.00    4978.    4305.
+3 b_income_grpLowincome    0.504 0.395 0.615  1.00    4987.    4561.
+
+> cat("\nDivergences / treedepth:\n")
+
+Divergences / treedepth:
+
+> np <- nuts_params(fit_beta_slope)
+
+> print(np %>% group_by(Parameter) %>% summarise(sum = sum(Value), 
++     max = max(Value)) %>% filter(Parameter %in% c("divergent__", 
++     "treedepth__")))
+# A tibble: 2 x 3
+  Parameter     sum   max
+  <fct>       <dbl> <dbl>
+1 treedepth__ 38224     8
+2 divergent__     0     0
+
+> cat("\nPrior predictive: share < 0.01:", mean(prior_pred_draws < 
++     0.01), " share > 0.99:", mean(prior_pred_draws > 0.99), "\n")
+
+Prior predictive: share < 0.01: 0.1393652  share > 0.99: 0.0765536 
+
+> cat("PPC: observed mean/sd/q05:", mean(dat$y_prop), 
++     sd(dat$y_prop), quantile(dat$y_prop, 0.05), "\n")
+PPC: observed mean/sd/q05: 0.3432279 0.208377 0.05537383 
+
+> cat("PPC: median replicated mean/sd/q05:", median(apply(ppc_draws, 
++     1, mean)), median(apply(ppc_draws, 1, sd)), median(apply(ppc_draws, 
++     1, quantile, 0.05)), "\n")
+PPC: median replicated mean/sd/q05: 0.3481049 0.2156011 0.04308078 
+
+> cat("Pareto k: max =", max(loo_res$diagnostics$pareto_k), 
++     " n>0.5 =", sum(loo_res$diagnostics$pareto_k > 0.5), " n>0.7 =", 
++     sum(loo_res$diagnostics$pareto_k > 0.7), "\n")
+Pareto k: max = 0.3094171  n>0.5 = 0  n>0.7 = 0 
+
+> cat("Countries:", n_distinct(dat$country), "\n")
+Countries: 185 
+
+> print(table(dat$region_grp))
+
+       Australia and New Zealand        Central and Southern Asia 
+                              38                              897 
+  Eastern and South-Eastern Asia                           Europe 
+                            1674                             1120 
+ Latin America and the Caribbean Northern Africa and Western Asia 
+                             934                              581 
+                Northern America                          Oceania 
+                             372                               17 
+              Sub-Saharan Africa 
+                             794 
+
+> print(table(dat$income_grp))
+
+ High income Upper Middle Lower Middle   Low income 
+        1462         2698         1870          397 
+
+> sessionInfo()
+R version 4.5.3 (2026-03-11)
+Platform: x86_64-conda-linux-gnu
+Running under: Ubuntu 24.04.5 LTS
+
+Matrix products: default
+BLAS/LAPACK: /tmp/claude-0/s/817440994023/scratchpad/mm/renv/lib/libopenblasp-r0.3.34.so;  LAPACK version 3.12.0
+
+locale:
+[1] C
+
+time zone: Etc/UTC
+tzcode source: system (glibc)
+
+attached base packages:
+[1] stats     graphics  grDevices utils     datasets  methods   base     
+
+other attached packages:
+ [1] loo_2.10.1       tidybayes_3.0.7  bayesplot_1.15.0 posterior_1.8.1 
+ [5] brms_2.24.1      Rcpp_1.1.2       lubridate_1.9.5  forcats_1.0.1   
+ [9] stringr_1.6.0    dplyr_1.2.1      purrr_1.2.2      readr_2.2.0     
+[13] tidyr_1.3.2      tibble_3.3.1     ggplot2_4.0.5    tidyverse_2.0.0 
+
+loaded via a namespace (and not attached):
+ [1] gtable_0.3.6          tensorA_0.36.2.1      QuickJSR_1.10.0      
+ [4] xfun_0.61             processx_3.10.0       inline_0.3.21        
+ [7] lattice_0.23-1        tzdb_0.5.0            vctrs_0.7.3          
+[10] tools_4.5.3           ps_1.9.3              generics_0.1.4       
+[13] stats4_4.5.3          parallel_4.5.3        cmdstanr_0.9.0       
+[16] pkgconfig_2.0.3       Matrix_1.7-6          data.table_1.18.6.1  
+[19] checkmate_2.3.4       RColorBrewer_1.1-3    S7_1.0.1             
+[22] distributional_0.9.0  RcppParallel_5.1.11-2 lifecycle_1.0.5      
+[25] compiler_4.5.3        farver_2.1.2          textshaping_1.1.0    
+[28] Brobdingnag_1.2-9     codetools_0.2-20      pillar_1.11.1        
+[31] crayon_1.5.3          arrayhelpers_1.1-2    StanHeaders_2.39.1   
+[34] bridgesampling_1.2-1  abind_1.4-8           nlme_3.1-170         
+[37] rstan_2.32.7          digest_0.6.39         tidyselect_1.2.1     
+[40] svUnit_1.0.8          mvtnorm_1.4-2         stringi_1.8.9        
+[43] reshape2_1.4.5        labeling_0.4.3        grid_4.5.3           
+[46] cli_3.6.6             magrittr_2.0.5        utf8_1.2.6           
+[49] pkgbuild_1.4.8        withr_3.0.3           scales_1.4.0         
+[52] backports_1.5.1       bit64_4.8.6           timechange_0.4.0     
+[55] matrixStats_1.5.0     bit_4.6.0             gridExtra_2.3.1      
+[58] ragg_1.5.2            hms_1.1.4             coda_0.19-4.1        
+[61] evaluate_1.0.5        knitr_1.52            ggdist_3.3.3         
+[64] rstantools_2.7.1      rlang_1.3.0           glue_1.8.1           
+[67] vroom_1.7.1           jsonlite_2.0.0        plyr_1.8.9           
+[70] R6_2.6.1              systemfonts_1.3.4    
+Warning messages:
+1: Removed 7 rows containing missing values or values outside the scale range
+(`geom_point()`). 
+2: Removed 7 rows containing missing values or values outside the scale range
+(`geom_point()`). 
+EXIT 0
